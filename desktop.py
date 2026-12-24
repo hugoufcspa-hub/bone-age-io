@@ -12,7 +12,9 @@ import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
+from pathlib import Path
 
 SPLASH_HTML = """<!DOCTYPE html>
 <html lang="pt-BR">
@@ -53,6 +55,32 @@ SPLASH_HTML = """<!DOCTYPE html>
 """
 
 
+def _ensure_stdio() -> Path | None:
+    """
+    No Windows com PyInstaller --windowed, sys.stdout e sys.stderr são None.
+    Redireciona para um arquivo de log local (ou os.devnull) evitando crashes em uvicorn/logging.
+    """
+    log_path: Path | None = None
+    if sys.stdout is None or sys.stderr is None:
+        try:
+            if sys.platform == "win32":
+                base = Path(os.environ.get("APPDATA", Path.home())) / "BoneAgeIO"
+            elif sys.platform == "darwin":
+                base = Path.home() / "Library" / "Application Support" / "BoneAgeIO"
+            else:
+                base = Path.home() / ".boneage-io"
+            base.mkdir(parents=True, exist_ok=True)
+            log_path = base / "boneage_io.log"
+            stream = open(log_path, "w", encoding="utf-8", buffering=1)
+        except OSError:
+            stream = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = stream
+        if sys.stderr is None:
+            sys.stderr = stream
+    return log_path
+
+
 def _free_port(preferred: int = 8765) -> int:
     for port in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -64,9 +92,11 @@ def _free_port(preferred: int = 8765) -> int:
     raise RuntimeError("Nenhuma porta local livre encontrada.")
 
 
-def _wait_until_up(port: int, timeout: float = 90.0) -> bool:
+def _wait_until_up(port: int, server_holder: dict, timeout: float = 90.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
+        if server_holder.get("error") is not None:
+            return False
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.4):
                 return True
@@ -79,6 +109,7 @@ def main() -> int:
     import multiprocessing
 
     multiprocessing.freeze_support()
+    _ensure_stdio()
 
     port = _free_port(int(os.getenv("BONEAGE_PORT", "8765")))
     url = f"http://127.0.0.1:{port}/"
@@ -95,6 +126,8 @@ def main() -> int:
                     host="127.0.0.1",
                     port=port,
                     log_level="warning",
+                    log_config=None,
+                    access_log=False,
                     loop="asyncio",
                     http="h11",
                     ws="none",
@@ -103,16 +136,16 @@ def main() -> int:
             server_holder["server"] = srv
             srv.run()
         except Exception as exc:
-            server_holder["error"] = exc
-            print(f"Erro ao iniciar servidor interno: {exc}", file=sys.stderr)
+            server_holder["error"] = traceback.format_exc()
+            print(f"Erro ao iniciar servidor interno: {exc}\n{server_holder['error']}", file=sys.stderr, flush=True)
 
     threading.Thread(target=_run_server, daemon=True).start()
 
     if os.getenv("BONEAGE_NO_WINDOW") == "1":
-        if not _wait_until_up(port):
-            print("Falha ao iniciar o servidor local.", file=sys.stderr)
+        if not _wait_until_up(port, server_holder):
+            print("Falha ao iniciar o servidor local:", server_holder.get("error") or "timeout", file=sys.stderr, flush=True)
             return 1
-        print(f"BoneAge IO rodando em {url} (sem janela). Ctrl+C para sair.")
+        print(f"BoneAge IO rodando em {url} (sem janela). Ctrl+C para sair.", flush=True)
         try:
             while True:
                 time.sleep(1)
@@ -132,7 +165,7 @@ def main() -> int:
             )
 
             def _on_ready(win) -> None:
-                if _wait_until_up(port):
+                if _wait_until_up(port, server_holder):
                     win.load_url(url)
                 else:
                     err = server_holder.get("error") or "Tempo limite excedido."
@@ -143,8 +176,8 @@ def main() -> int:
 
             webview.start(_on_ready, window)
         except Exception as exc:
-            print(f"Janela nativa indisponível ({exc}); abrindo no navegador.", file=sys.stderr)
-            if not _wait_until_up(port):
+            print(f"Janela nativa indisponível ({exc}); abrindo no navegador.", file=sys.stderr, flush=True)
+            if not _wait_until_up(port, server_holder):
                 return 1
             webbrowser.open(url)
             try:
