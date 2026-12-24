@@ -13,6 +13,17 @@ import httpx
 import numpy as np
 
 
+def _dump_log() -> None:
+    candidates = [
+        Path(os.environ.get("APPDATA", Path.home())) / "BoneAgeIO" / "boneage_io.log",
+        Path.home() / "Library" / "Application Support" / "BoneAgeIO" / "boneage_io.log",
+    ]
+    for p in candidates:
+        if p.exists():
+            print(f"=== LOG INTERNO ({p}) ===", file=sys.stderr)
+            print(p.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+
+
 def main() -> int:
     exe_path = Path(sys.argv[1])
     if not exe_path.exists():
@@ -29,6 +40,7 @@ def main() -> int:
         for i in range(60):
             if proc.poll() is not None:
                 print(f"Executável encerrou precocemente com código {proc.returncode}", file=sys.stderr)
+                _dump_log()
                 return 1
             try:
                 r = httpx.get("http://127.0.0.1:8795/api/status", timeout=2.0)
@@ -42,6 +54,7 @@ def main() -> int:
 
         if not ready:
             print("Timeout aguardando inicialização do executável.", file=sys.stderr)
+            _dump_log()
             return 1
 
         # 1) Verifica HTML com BoneAge IO e botão 2 mãos
