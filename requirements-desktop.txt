@@ -1,0 +1,5 @@
+-r requirements.txt
+# Apenas para gerar o app de desktop (.app / .exe)
+pywebview>=5.0
+pyinstaller>=6.0
+huggingface-hub>=0.24.0

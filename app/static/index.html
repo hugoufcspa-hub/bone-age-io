@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BoneAge IO — Idade Óssea</title>
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
+</head>
+<body>
+  <div id="dragOverlay" class="drag-overlay hidden">
+    <div class="drag-overlay-box">Solte o arquivo DICOM (.dcm) para gerar o laudo</div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">IO</span>
+      <span class="brand-name">BoneAge IO</span>
+    </div>
+    <div class="top-right">
+      <span id="statusDot" class="status-pill loading">Carregando IA...</span>
+      <button type="button" id="btnNewExam" class="btn-text hidden">Novo exame</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- CONTROLES SEMPRE VISÍVEIS: SEXO, LATERALIDADE (COM 2 MÃOS) E IDADE CRONOLÓGICA -->
+    <section class="controls-wrap" aria-label="Parâmetros do exame">
+      <div class="controls-bar">
+        <div class="field">
+          <label>Sexo <span id="sexTag" class="auto-tag hidden">DICOM</span></label>
+          <div class="seg">
+            <button type="button" class="seg-btn sex-btn" data-sex="M">Masculino</button>
+            <button type="button" class="seg-btn sex-btn" data-sex="F">Feminino</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Lateralidade <span id="latTag" class="auto-tag hidden">DICOM</span></label>
+          <div class="seg">
+            <button type="button" class="seg-btn lat-btn active" data-lat="L">Esquerda</button>
+            <button type="button" class="seg-btn lat-btn" data-lat="R">Direita</button>
+            <button type="button" class="seg-btn lat-btn" data-lat="B">2 mãos</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Idade cronológica <span id="ageTag" class="auto-tag hidden">DICOM</span></label>
+          <div class="age-inputs">
+            <div class="unit-box">
+              <input type="number" id="caYears" min="0" max="25" step="1" placeholder="Anos" />
+              <span>a</span>
+            </div>
+            <div class="unit-box">
+              <input type="number" id="caMonths" min="0" max="11.9" step="0.5" placeholder="Meses" />
+              <span>m</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-BARRA BILATERAL (APARECE NO TOPO QUANDO "2 MÃOS" ESTÁ SELECIONADO) -->
+      <div id="bilateralBar" class="bilateral-bar hidden">
+        <div class="bilateral-left">
+          <span class="bilateral-label">Exame com 2 mãos — qual área analisar:</span>
+          <div class="seg">
+            <button type="button" class="seg-btn reg-btn active" data-region="left_half">Metade esq.</button>
+            <button type="button" class="seg-btn reg-btn" data-region="right_half">Metade dir.</button>
+            <button type="button" class="seg-btn reg-btn" data-region="custom">Recortar área</button>
+          </div>
+        </div>
+        <label class="bilateral-check" title="Marque apenas se a mão isolada for a mão direita do paciente">
+          <input type="checkbox" id="chkBilateralRightHand" />
+          <span>Mão isolada é a direita</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- ESTADO INICIAL: ARRASTAR DICOM -->
+    <section id="landingState" class="landing">
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <input
+          id="fileInput"
+          type="file"
+          hidden
+        />
+        <div class="dz-icon">⬆</div>
+        <h1>Arraste o arquivo DICOM (.dcm)</h1>
+        <p>Sexo, lateralidade e idade cronológica são preenchidos automaticamente pelo .dcm quando disponíveis</p>
+      </div>
+    </section>
+
+    <!-- ESTADO ATIVO: RADIOGRAFIA LIMPA + LAUDO PRONTO -->
+    <section id="workspaceState" class="workspace hidden">
+      <div class="pane-left">
+        <div class="image-frame" id="imageFrame">
+          <div class="img-stage" id="imgStage">
+            <img id="xrayImg" alt="Radiografia de mão e punho" draggable="false" />
+            <div id="regionOverlay" class="region-overlay hidden"></div>
+            <div id="selectionBox" class="selection-box hidden"></div>
+          </div>
+          <div id="cropTip" class="crop-tip hidden">Arraste um retângulo sobre a mão que deseja analisar</div>
+          <div id="loadingOverlay" class="loading-overlay hidden">
+            <div class="spinner"></div>
+            <span>Analisando idade óssea...</span>
+          </div>
+        </div>
+
+        <p id="inlineNotice" class="notice hidden"></p>
+      </div>
+
+      <div class="pane-right">
+        <div id="needSexPrompt" class="prompt-card hidden">
+          <p>Sexo biológico não encontrado no arquivo.</p>
+          <span>Selecione <strong>Masculino</strong> ou <strong>Feminino</strong> acima para gerar o laudo.</span>
+        </div>
+
+        <div id="resultPanel" class="result-panel hidden">
+          <div class="summary-row">
+            <div>
+              <span class="summary-label">Idade óssea (Greulich &amp; Pyle)</span>
+              <div class="summary-value">
+                <strong id="boneAgeValue">—</strong>
+                <span id="boneAgeMonths">—</span>
+              </div>
+            </div>
+            <span id="statusBadge" class="clinical-badge hidden">—</span>
+          </div>
+
+          <div class="report-head">
+            <div class="seg">
+              <button type="button" id="fmtStructured" class="seg-btn active">Estruturado</button>
+              <button type="button" id="fmtConcise" class="seg-btn">Conciso</button>
+            </div>
+            <button type="button" id="btnCopy" class="btn-primary">Copiar laudo</button>
+          </div>
+
+          <textarea id="reportText" class="report-box" rows="13" spellcheck="true"></textarea>
+
+          <p class="footnote">
+            Arraste outro .dcm em qualquer lugar da tela para o próximo exame. Revisar sempre integridade óssea antes de assinar.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js?v=6"></script>
+</body>
+</html>

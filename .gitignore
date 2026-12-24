@@ -1,0 +1,13 @@
+.venv/
+.venv-build/
+__pycache__/
+*.pyc
+build/
+dist/
+release/
+data/
+examples/
+models/
+models_cache/
+*.spec
+.DS_Store
